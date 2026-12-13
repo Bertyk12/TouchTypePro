@@ -1,0 +1,63 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Publish (self-contained single file)
+        run: dotnet publish windows/TouchTypePro.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o out
+      - name: Self-test
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath out/TouchTypePro.exe -ArgumentList "--selftest" -Wait -PassThru
+          if (Test-Path out/selftest.log) { Get-Content out/selftest.log | Select-Object -Last 12 }
+          if ($p.ExitCode -ne 0) { throw "selftest failed ($($p.ExitCode))" }
+      - name: Zip
+        shell: pwsh
+        run: |
+          Remove-Item out/selftest.log -ErrorAction SilentlyContinue
+          Compress-Archive -Path out/TouchTypePro.exe -DestinationPath TouchTypePro-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TouchTypePro-windows-x64
+          path: TouchTypePro-windows-x64.zip
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: NO_INSTALL=1 ./macos/build_and_install.sh
+      - name: Zip
+        run: ditto -c -k --keepParent macos/build/TouchTypePro.app TouchTypePro-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TouchTypePro-macos
+          path: TouchTypePro-macos.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            TouchTypePro-windows-x64.zip
+            TouchTypePro-macos.zip
